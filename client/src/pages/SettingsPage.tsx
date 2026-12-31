@@ -1,173 +1,204 @@
-import React, { useState } from 'react'
-import { User, Lock } from 'lucide-react'
-import { Input } from '../components/ui/Input'
-import { Button } from '../components/ui/Button'
-import { DashBoardTitle, PasswordInput } from '../components'
-
-type ProfileForm = {
-    displayName: string
-}
-
-type PasswordForm = {
-    newPassword: string
-    confirmPassword: string
-}
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useAuth, useHome, useToast } from '../app/contexts'
+import { isPreview } from '../app/mode'
+import { ConfirmButton } from '../components/ConfirmButton'
+import { Field } from '../components/Field'
+import { Page } from '../components/Page'
+import { demoHome, emptyHome } from '../data/demo'
+import { saveLocalHome } from '../data/repository'
+import { toCsv } from '../domain/csv'
+import { toNumber } from '../domain/format'
+import { supabase } from '../lib/supabase'
 
 export const SettingsPage = () => {
-    const [showPassword, setShowPassword] = useState<boolean>(false)
+    const { session, trial, leave } = useAuth()
+    const { hourlyRate, setHourlyRate, items, rooms, reload } = useHome()
+    const notify = useToast()
+    const navigate = useNavigate()
+    const [rate, setRate] = useState(
+        hourlyRate ? String(hourlyRate).replace('.', ',') : ''
+    )
+    const [rateError, setRateError] = useState('')
 
-    const toggleShowPassword = () => {
-        setShowPassword(!showPassword)
-    }
-
-    const [profile, setProfile] = useState<ProfileForm>({
-        displayName: '',
-    })
-
-    const [passwords, setPasswords] = useState<PasswordForm>({
-        newPassword: '',
-        confirmPassword: '',
-    })
-
-    const [errors, setErrors] = useState<{
-        displayName?: string
-        newPassword?: string
-        confirmPassword?: string
-    }>({
-        displayName: '',
-        newPassword: '',
-        confirmPassword: '',
-    })
-
-    const handleProfileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const { name, value } = e.target
-        setProfile((prev) => ({ ...prev, [name]: value }))
-    }
-
-    const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const { name, value } = e.target
-        setPasswords((prev) => ({ ...prev, [name]: value }))
-    }
-
-    const handleProfileSubmit = (e: React.FormEvent) => {
+    const saveRate = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!profile.displayName) {
-            setErrors({ displayName: 'Le nom et prénom est requis' })
-            return
-        }
-
-        console.log('UPDATE PROFILE', profile)
+        const n = rate.trim() ? toNumber(rate) : null
+        if (rate.trim() && !n)
+            return setRateError(
+                'Entrez un montant supérieur à 0, par exemple 12,50.'
+            )
+        if (await setHourlyRate(n)) notify('Salaire horaire enregistré')
     }
-
-    const handlePasswordSubmit = (e: React.FormEvent) => {
-        e.preventDefault()
-        const { newPassword, confirmPassword } = passwords
-
-        // Validate fields are filled
-        if (!newPassword || !confirmPassword) {
-            setErrors({
-                newPassword: !newPassword
-                    ? 'Veuillez entrer un nouveau mot de passe'
-                    : '',
-                confirmPassword: !confirmPassword
-                    ? 'Veuillez confirmer votre nouveau mot de passe'
-                    : '',
-            })
-            return
+    const csv = () => toCsv(items, rooms)
+    const download = () => {
+        const url = URL.createObjectURL(
+            new Blob(['\ufeff', csv()], { type: 'text/csv;charset=utf-8' })
+        )
+        Object.assign(document.createElement('a'), {
+            href: url,
+            download: 'mes-achats.csv',
+        }).click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(csv())
+            notify('Achats copiés, collez-les dans un tableur')
+        } catch {
+            notify('Copie impossible dans ce navigateur', 'error')
         }
-
-        // Validate new password match
-        if (newPassword !== confirmPassword) {
-            setErrors((prev) => ({
-                ...prev,
-                confirmPassword: 'Les mots de passe ne correspondent pas',
-            }))
-            return
-        }
-        // If all validations pass
-        console.log('UPDATE PASSWORD', passwords)
+    }
+    const reset = (home: ReturnType<typeof emptyHome>) => {
+        saveLocalHome(home)
+        reload()
+        navigate('/dashboard')
     }
 
     return (
-        <div className="min-h-screen  px-4 py-10">
-            <div className="mx-auto max-w-3xl space-y-10">
-                {/* Header */}
-                <DashBoardTitle
-                    title="Paramètres du compte"
-                    subtitle="Gérez vos informations personnelles et votre sécurité"
-                />
+        <Page title="Réglages">
+            <div className="max-w-xl space-y-12">
+                <form onSubmit={saveRate} className="space-y-3" noValidate>
+                    <h2 className="text-2xl font-extrabold">
+                        Votre heure de travail
+                    </h2>
+                    <Field
+                        label="Salaire net par heure, en euros"
+                        inputMode="decimal"
+                        value={rate}
+                        error={rateError}
+                        placeholder="12,50"
+                        hint="Les prix s’affichent alors aussi en temps de travail. Laissez vide pour arrêter."
+                        onChange={(e) => {
+                            setRate(e.target.value)
+                            setRateError('')
+                        }}
+                    />
+                    <button className="btn btn-lamp">Enregistrer</button>
+                </form>
 
-                {/* PROFILE */}
-                <section className="rounded-xl bg-white p-6 shadow-sm">
-                    <div className="mb-6 flex items-center gap-3">
-                        <User className="text-emerald-500" />
-                        <h2 className="text-xl font-semibold text-gray-900">
-                            Informations personnelles
-                        </h2>
+                {session && (
+                    <AccountForms
+                        name={
+                            (session.user.user_metadata
+                                .displayName as string) ?? ''
+                        }
+                    />
+                )}
+
+                <section className="space-y-3">
+                    <h2 className="text-2xl font-extrabold">Vos données</h2>
+                    <div className="flex flex-wrap gap-2">
+                        {!isPreview && (
+                            <button
+                                className="btn btn-ink"
+                                onClick={download}
+                                disabled={!items.length}
+                            >
+                                Télécharger en CSV
+                            </button>
+                        )}
+                        <button
+                            className="btn btn-line"
+                            onClick={copy}
+                            disabled={!items.length}
+                        >
+                            Copier pour un tableur
+                        </button>
                     </div>
-
-                    <form onSubmit={handleProfileSubmit} className="gap-4">
-                        <Input
-                            label="Nom & prénom"
-                            name="displayName"
-                            placeholder="Guy"
-                            error={errors.displayName}
-                            value={profile.displayName}
-                            onChange={handleProfileChange}
-                        />
-
-                        <div className="md:col-span-2 flex justify-end pt-4">
-                            <Button type="submit">Sauvegarder</Button>
-                        </div>
-                    </form>
                 </section>
 
-                {/* PASSWORD */}
-                <section className="rounded-xl bg-white p-6 shadow-sm">
-                    <div className="mb-6 flex items-center gap-3">
-                        <Lock className="text-emerald-500" />
-                        <h2 className="text-xl font-semibold text-gray-900">
-                            Sécurité
-                        </h2>
-                    </div>
-
-                    <form
-                        onSubmit={handlePasswordSubmit}
-                        className="grid grid-cols-1 md:grid-cols-2 gap-4"
-                    >
-                        <PasswordInput
-                            label="Nouveau mot de passe"
-                            name="newPassword"
-                            value={passwords.newPassword}
-                            onChange={handlePasswordChange}
-                            error={errors.newPassword}
-                            showPassword={showPassword}
-                            toggleShowPassword={toggleShowPassword}
+                {trial && (
+                    <section className="space-y-3">
+                        <h2 className="text-2xl font-extrabold">Mode essai</h2>
+                        <p className="text-soft">
+                            Ces données restent sur cet appareil. Videz la
+                            maison d’exemple pour commencer la vôtre.
+                        </p>
+                        <ConfirmButton
+                            label="Vider la maison"
+                            confirm="Confirmer : tout effacer"
+                            onConfirm={() => reset(emptyHome())}
                         />
-
-                        <PasswordInput
-                            label="Confirmer le mot de passe"
-                            name="confirmPassword"
-                            value={passwords.confirmPassword}
-                            onChange={handlePasswordChange}
-                            error={errors.confirmPassword}
-                            showPassword={showPassword}
-                            toggleShowPassword={toggleShowPassword}
+                        <ConfirmButton
+                            label="Remettre la maison d’exemple"
+                            confirm="Confirmer : remplacer mes données"
+                            onConfirm={() => reset(demoHome())}
                         />
+                    </section>
+                )}
 
-                        <div className="md:col-span-2 flex justify-end pt-4">
-                            <Button variant="secondary" type="submit">
-                                Modifier le mot de passe
-                            </Button>
-                        </div>
-                    </form>
-
-                    <p className="mt-4 text-xs text-gray-400">
-                        💡 Laissez les champs vides si vous ne souhaitez pas
-                        changer votre mot de passe.
-                    </p>
-                </section>
+                <button
+                    className="btn btn-line"
+                    onClick={async () => {
+                        await leave()
+                        navigate('/')
+                    }}
+                >
+                    {session ? 'Se déconnecter' : 'Quitter l’essai'}
+                </button>
             </div>
-        </div>
+        </Page>
+    )
+}
+
+const AccountForms = ({ name }: { name: string }) => {
+    const notify = useToast()
+    const [displayName, setDisplayName] = useState(name)
+    const [password, setPassword] = useState('')
+    const update = async (
+        data: { password?: string; data?: { displayName: string } },
+        done: string
+    ) => {
+        const { error } = await supabase!.auth.updateUser(data)
+        notify(error ? error.message : done, error ? 'error' : 'ok')
+        return !error
+    }
+    return (
+        <section className="space-y-6">
+            <h2 className="text-2xl font-extrabold">Votre compte</h2>
+            <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                    e.preventDefault()
+                    void update(
+                        { data: { displayName: displayName.trim() } },
+                        'Nom enregistré'
+                    )
+                }}
+            >
+                <Field
+                    label="Nom"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    autoComplete="name"
+                />
+                <button className="btn btn-lamp" disabled={!displayName.trim()}>
+                    Enregistrer le nom
+                </button>
+            </form>
+            <form
+                className="space-y-3"
+                onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (await update({ password }, 'Mot de passe modifié'))
+                        setPassword('')
+                }}
+            >
+                <Field
+                    label="Nouveau mot de passe"
+                    type="password"
+                    minLength={8}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
+                    hint="8 caractères minimum."
+                />
+                <button className="btn btn-lamp">
+                    Modifier le mot de passe
+                </button>
+            </form>
+        </section>
     )
 }

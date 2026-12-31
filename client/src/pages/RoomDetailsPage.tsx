@@ -1,205 +1,194 @@
-import { useEffect, useState } from 'react'
-import { CardItem, DashBoardTitle, Input, Result } from '../components'
-import { RoomCardDetail } from '../components/dashboard/rooms/details/RoomDetailCard'
-import { Search } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { formatDate } from '../utils'
-import type { Room, RoomDetailStats } from '../types'
-import { supabase } from '../lib'
+import { ArrowLeft, Plus } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useHome, useToast } from '../app/contexts'
+import { AddSheet } from '../components/AddSheet'
+import { ConfirmButton } from '../components/ConfirmButton'
+import { ItemForm } from '../components/ItemForm'
+import { ItemRow } from '../components/ItemRow'
+import { Empty } from '../components/Page'
+import { RoomSheet } from '../components/RoomSheet'
+import { Sheet } from '../components/Sheet'
+import { euros, plural, workTime } from '../domain/format'
+import { kindOf } from '../domain/objects'
+import { costPerUse, sum } from '../domain/stats'
+import type { Item } from '../domain/types'
+import { HouseObject } from '../house/HouseObject'
+
+const SORTS: Record<string, [string, (a: Item, b: Item) => number]> = {
+    recent: [
+        'Plus récents',
+        (a, b) => b.purchase_date.localeCompare(a.purchase_date),
+    ],
+    price: ['Plus chers', (a, b) => b.price - a.price],
+    use: ['Moins rentables', (a, b) => rank(b) - rank(a)],
+}
+/** Jamais utilisé d'abord, puis le plus cher par usage ; les non suivis à la fin. */
+const rank = (i: Item) =>
+    i.uses === null ? -1 : (costPerUse(i) ?? 1e9 + i.price)
 
 export const RoomDetailsPage = () => {
     const { roomId } = useParams()
+    const { rooms, items, hourlyRate, deleteItem, deleteRoom } = useHome()
     const navigate = useNavigate()
-    // const { room,fetchRoom, roomDetatilStat, fetchRoomDetailStats } = useRooms();
-    const [room, setRoom] = useState<Room>()
-    const [roomDetailStat, setRoomDetailStat] = useState<RoomDetailStats>()
-    const [loading, setLoading] = useState<boolean>(true)
+    const notify = useToast()
+    const [sheet, setSheet] = useState<'add' | 'room' | Item | null>(null)
+    const [sort, setSort] = useState('recent')
 
-    useEffect(() => {
-        const fetchRoom = async () => {
-            setLoading(true)
-            const { data } = await supabase
-                .from('rooms')
-                .select('*, items(*)')
-                .eq('id', roomId)
-
-            if (data) setRoom(data[0])
-
-            setLoading(false)
-        }
-        const fetchRoomDetailStats = async () => {
-            setLoading(true)
-            // rajouter error et le gérer plus tard 
-            const { data } = await supabase
-                .from('room_detail_stats')
-                .select()
-                .eq('room_id', roomId)
-
-            if (data) setRoomDetailStat(data[0])
-
-            setLoading(false)
-        }
-
-        fetchRoom()
-        fetchRoomDetailStats()
-    }, [roomId])
-
-    if (loading) return <div>Loading .....</div>
+    const room = rooms.find((r) => r.id === roomId)
+    if (!room)
+        return (
+            <div className="p-6">
+                <Empty
+                    title="Cette pièce n’existe plus"
+                    text="Elle a peut-être été supprimée."
+                    action={
+                        <Link className="btn btn-lamp" to="/rooms">
+                            Voir les pièces
+                        </Link>
+                    }
+                />
+            </div>
+        )
+    const own = items.filter((i) => i.room_id === room.id).sort(SORTS[sort][1])
+    const total = sum(own)
+    const add = (
+        <button className="btn btn-lamp" onClick={() => setSheet('add')}>
+            <Plus size={20} aria-hidden /> Ajouter un achat
+        </button>
+    )
 
     return (
-        <div className="space-y-10">
-            <div className="flex flex-col gap-4 items-start md:flex-row md:items-center md:justify-between w-full">
-                <DashBoardTitle
-                    title={room?.name}
-                    subtitle={room?.description || ''}
-                    isDetailed={true}
-                    color={room?.color || '#FFF234'}
-                    onClick={() => navigate(-1)}
-                />
-
-                <button
-                    style={{
-                        backgroundColor: room?.color,
-                        borderColor: room?.color,
-                    }}
-                    className=" text-white px-4 py-2 rounded-lg font-semibold hover:shadow-lg flex items-center gap-2 transition text-sm md:text-base cursor-pointer"
-                    onClick={() => alert('création Item ....')}
-                >
-                    Ajouter un article
-                </button>
-            </div>
-
-            <div className="flex flex-col gap-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <RoomCardDetail
-                        amount={roomDetailStat?.total_price ?? 0}
-                        variant="purple"
-                        label="Total"
-                        currency="€"
-                    />
-                    <RoomCardDetail
-                        amount={roomDetailStat?.total_items ?? 0}
-                        variant="blue"
-                        label="Articles"
-                    />
-                    <RoomCardDetail
-                        amount={
-                            typeof roomDetailStat?.avg_price === 'number'
-                                ? roomDetailStat.avg_price
-                                : 0
-                        }
-                        variant="green"
-                        label="Moyenne"
-                        currency="€"
-                    />
-                </div>
-                <div className=" grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <RoomCardDetail
-                        amount={roomDetailStat?.most_expensive_item_price ?? 0}
-                        variant="pink"
-                        label="Plus cher"
-                        currency="€"
-                        description={roomDetailStat?.most_expensive_item_name}
-                    />
-                    <RoomCardDetail
-                        amount={roomDetailStat?.least_expensive_item_price ?? 0}
-                        variant="yellow"
-                        label="Moins cher"
-                        currency="€"
-                        description={roomDetailStat?.least_expensive_item_name}
-                    />
-                </div>
-            </div>
-            <div className="space-y-4 border-t border-b border-gray-300 py-8 hidden">
-                <Input
-                    label=""
-                    name="name"
-                    // onChange={handleSearchChange}
-                    // value={search}
-                    type="text"
-                    placeholder="Recherher un article"
-                    IconComponent={Search}
-                />
-                <div className="flex gap-4 items-center flex-wrap">
-                    <div className="flex gap-4 items-center flex-wrap">
-                        {/* <select
-                            className="border border-gray-300 cursor-pointer rounded-lg px-4  py-2 text-gray-900 placeholder-gray-500 focus:outline-none transition"
-                            name="filter"
-                            onChange={(e) => {
-                                console.log(e.target.value)
-                            }}
-                            value=""
-                            title="Filtrer par"
-                        >
-                            <option value="">Choissisez</option>
-                            <option value="all">Tous</option>
-                            <option value="most-recent">Plus recent</option>
-                            <option value="most-last">Plus ancien</option>
-                            <option value="most-expensive">Plus chère</option>
-                            <option value="least-expensive">Moins chère</option>
-                            <option value="most-articles">
-                                Plus d'articles
-                            </option>
-                        </select> */}
-                        {/* <button className="  bg-red-100 py-2 px-4 text-red-700 border border-red-700 hover:bg-red-200  rounded-lg hover:shadow-lg flex items-center gap-2 transition text-sm md:text-base cursor-pointer">
-                            <Trash size={16} />
-                            Supprimer
-                        </button> */}
-                        <button
-                            style={{
-                                backgroundColor: room?.color,
-                                borderColor: room?.color,
-                            }}
-                            className=" py-2 px-4 text-white font-bold hover:bg-gray-100 rounded-lg hover:shadow-lg flex items-center gap-2 transition text-sm md:text-base cursor-pointer"
-                        >
-                            Ajouter un article
-                        </button>
+        <>
+            <header
+                className="overflow-hidden border-b-8 border-ink"
+                style={{ background: room.color }}
+            >
+                <div className="mx-auto max-w-4xl px-5 pt-4">
+                    <Link
+                        to="/rooms"
+                        className="flex w-fit min-h-11 items-center gap-2 rounded-lg bg-white px-3 font-bold"
+                    >
+                        <ArrowLeft size={20} aria-hidden /> Pièces
+                    </Link>
+                    <div className="mt-4 inline-block max-w-full rounded-xl bg-white px-4 py-3">
+                        <h1 className="text-4xl font-extrabold break-words">
+                            {room.name}
+                        </h1>
+                        <p className="text-lg">
+                            <b className="tabular-nums">{euros(total)}</b>
+                            {hourlyRate &&
+                                total > 0 &&
+                                `, ${workTime(total, hourlyRate)} de travail`}
+                        </p>
+                    </div>
+                    <div className="mt-4 flex h-24 items-end gap-4 md:h-32">
+                        {[...own]
+                            .sort((a, b) => b.price - a.price)
+                            .slice(0, 6)
+                            .map((i) => (
+                                <svg
+                                    key={i.id}
+                                    viewBox="0 0 48 48"
+                                    className="h-full max-w-28 min-w-0 flex-1"
+                                    preserveAspectRatio="xMidYMax meet"
+                                    aria-hidden
+                                >
+                                    <HouseObject kind={kindOf(i.name)} />
+                                </svg>
+                            ))}
                     </div>
                 </div>
-            </div>
-
-            <div>
-                {/* List of items in the room */}
-                {/* <RoomItemsList roomId={roomId} /> */}
-                {room && room.items && room?.items?.length > 0 ? (
-                    room.items.map((item) => (
-                        <div className="grid grid-cols-2 gap-4">
-                            <CardItem
-                                key={item.name}
-                                image={
-                                    item.image_url
-                                        ? item.image_url
-                                        : 'https://placehold.co/600x400'
-                                }
-                                name={item.name}
-                                description={item.description}
-                                price={item.price}
-                                purchaseDate={formatDate(item.purchase_date)}
-                                onEdit={() => alert('edit')}
-                                onDelete={() => alert('delete')}
-                                onMoreInfo={() => alert('info')}
-                            />
-                        </div>
-                    ))
-                ) : (
-                    <Result
-                        title="Aucune produit dans cette Pièce"
-                        message="Vous n'avez encore créé d'article. Commencez par en créer un."
-                        action={
-                            <button
-                                style={{
-                                    backgroundColor: room?.color,
-                                    borderColor: room?.color,
-                                }}
-                                className=" text-white px-4 py-2 rounded-lg font-semibold hover:shadow-lg flex items-center gap-2 transition text-sm md:text-base cursor-pointer"
-                                onClick={() => alert('création Item ....')}
-                            >
-                                Ajouter un article
-                            </button>
-                        }
+            </header>
+            <div className="mx-auto max-w-4xl px-5 py-8">
+                {own.length === 0 ? (
+                    <Empty
+                        title="Rien ici pour l’instant"
+                        text="Ajoutez un premier achat, il viendra se poser dans la pièce."
+                        action={add}
                     />
+                ) : (
+                    <>
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+                            <label className="flex items-center gap-2 font-semibold">
+                                Trier
+                                <select
+                                    className="field w-auto!"
+                                    value={sort}
+                                    onChange={(e) => setSort(e.target.value)}
+                                >
+                                    {Object.entries(SORTS).map(
+                                        ([k, [label]]) => (
+                                            <option key={k} value={k}>
+                                                {label}
+                                            </option>
+                                        )
+                                    )}
+                                </select>
+                            </label>
+                            {add}
+                        </div>
+                        <ul>
+                            {own.map((i) => (
+                                <ItemRow
+                                    key={i.id}
+                                    item={i}
+                                    onOpen={() => setSheet(i)}
+                                />
+                            ))}
+                        </ul>
+                    </>
                 )}
+                <button
+                    className="mt-6 min-h-11 font-semibold underline underline-offset-4"
+                    onClick={() => setSheet('room')}
+                >
+                    Modifier la pièce
+                </button>
+                <div className="mt-2 max-w-xs">
+                    <ConfirmButton
+                        label="Supprimer la pièce"
+                        confirm={
+                            own.length
+                                ? `Confirmer : la pièce et ${plural(own.length, 'achat')}`
+                                : 'Confirmer la suppression'
+                        }
+                        onConfirm={async () => {
+                            if (await deleteRoom(room.id)) {
+                                notify(`${room.name} supprimé`)
+                                navigate('/rooms')
+                            }
+                        }}
+                    />
+                </div>
             </div>
-        </div>
+            {sheet === 'add' && (
+                <AddSheet roomId={room.id} onClose={() => setSheet(null)} />
+            )}
+            {sheet === 'room' && (
+                <RoomSheet room={room} onClose={() => setSheet(null)} />
+            )}
+            {sheet !== null && typeof sheet === 'object' && (
+                <Sheet title={sheet.name} onClose={() => setSheet(null)}>
+                    <ItemForm
+                        item={sheet}
+                        submitLabel="Enregistrer"
+                        onDone={() => setSheet(null)}
+                    />
+                    <div className="mt-3">
+                        <ConfirmButton
+                            label="Supprimer l’achat"
+                            confirm="Confirmer la suppression"
+                            onConfirm={async () => {
+                                if (await deleteItem(sheet.id)) {
+                                    notify(`${sheet.name} supprimé`)
+                                    setSheet(null)
+                                }
+                            }}
+                        />
+                    </div>
+                </Sheet>
+            )}
+        </>
     )
 }

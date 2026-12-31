@@ -1,69 +1,50 @@
-import { AuthContext } from './AuthContext'
-import {
-    signIn as signInApi,
-    signUp as signUpApi,
-    signOut as signOutApi,
-    getUserSession,
-} from '../features/auth'
-import { supabase } from '../lib'
-
-import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
+import { useEffect, useState, type ReactNode } from 'react'
+import { read, write } from '../lib/storage'
+import { supabase } from '../lib/supabase'
+import { AuthContext } from './contexts'
 
-type AuthProviderProps = {
-    children: React.ReactNode
-}
-export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
+const TRIAL = 'expensive-tracker:mode-essai'
+
+export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const [session, setSession] = useState<Session | null>(null)
-    const [loading, setLoading] = useState<boolean>(true)
+    const [loading, setLoading] = useState(supabase !== null)
+    const [trial, setTrialState] = useState(() => read<boolean>(TRIAL) === true)
 
-    const signIn = async (email: string, password: string) => {
-        return await signInApi(email, password)
-    }
-
-    const signUp = async (
-        email: string,
-        password: string,
-        displayName: string
-    ) => {
-        return await signUpApi(email, password, displayName)
-    }
-
-    const signOut = async () => {
-        await signOutApi()
-        setSession(null)
+    const setTrial = (on: boolean) => {
+        write(TRIAL, on)
+        setTrialState(on)
     }
 
     useEffect(() => {
-        // Session initiale (refresh auto inclus)
-        getUserSession().then(({ data }) => {
-            setSession(data.session)
+        if (!supabase) return
+        // Émet aussi la session initiale à l'abonnement.
+        const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+            setSession((prev) =>
+                prev?.user.id === next?.user.id &&
+                prev?.access_token === next?.access_token
+                    ? prev
+                    : next
+            )
             setLoading(false)
         })
-
-        // Sync temps réel
-        const {
-            data: { subscription },
-        } = supabase.auth.onAuthStateChange((_event, session) => {
-            setSession(session)
-            setLoading(false)
-        })
-
-        return () => subscription.unsubscribe()
+        return () => data.subscription.unsubscribe()
     }, [])
 
     return (
-        <AuthContext.Provider
+        <AuthContext
             value={{
-                loading,
                 session,
-                isAuthenticated: !!session,
-                signIn,
-                signUp,
-                signOut,
+                loading,
+                trial: trial && !session,
+                startTrial: () => setTrial(true),
+                leave: async () => {
+                    if (session) await supabase?.auth.signOut()
+                    setTrial(false)
+                },
             }}
         >
             {children}
-        </AuthContext.Provider>
+        </AuthContext>
     )
 }

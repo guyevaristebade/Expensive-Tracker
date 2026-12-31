@@ -1,7 +1,0 @@
-export { HomePage } from './HomePage'
-export { AuthPage } from './AuthPage'
-export { DashBoardHomePage } from './DashBoardHomePage'
-export { RoomPage } from './RoomPage'
-export { UnknownPage } from './UnknownPage'
-export { RoomDetailsPage } from './RoomDetailsPage'
-export { SettingsPage } from './SettingsPage'

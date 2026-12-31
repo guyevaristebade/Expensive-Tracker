@@ -1,6 +1,10 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-export const supabase = createClient(
-    import.meta.env.VITE_SUPABASE_URL!,
-    import.meta.env.VITE_SUPABASE_ANON_KEY!
-)
+const url = import.meta.env.VITE_SUPABASE_URL
+const key =
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
+    import.meta.env.VITE_SUPABASE_ANON_KEY
+
+/** null quand les variables manquent : l'app reste utilisable en essai local. */
+export const supabase: SupabaseClient | null =
+    url && key ? createClient(url, key) : null
